@@ -1,0 +1,185 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Users model
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  image     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  groupsCreated   Group[]       @relation("GroupCreator")
+  groupMemberships GroupMember[]
+  expensesPaid    Expense[]      @relation("ExpensePayer")
+  expenseSplits   ExpenseSplit[]
+  settlementsFrom Settlement[]   @relation("SettlementPayer")
+  settlementsTo   Settlement[]   @relation("SettlementReceiver")
+}
+
+// NextAuth models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// Groups (trips)
+model Group {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  currency    String   @default("USD")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy   User          @relation("GroupCreator", fields: [createdById], references: [id])
+  createdById String
+
+  members    GroupMember[]
+  expenses   Expense[]
+  settlements Settlement[]
+}
+
+// Group membership
+model GroupMember {
+  id        String   @id @default(cuid())
+  groupId   String
+  userId    String
+  role      String   @default("MEMBER") // ADMIN, MEMBER
+  joinedAt  DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+}
+
+// Expenses
+enum SplitType {
+  EQUAL       // AA - Equal split
+  UNEQUAL     // Exact amounts
+  SHARES      // Weighted shares
+  PERCENTAGE  // Percentage based
+}
+
+enum ExpenseCategory {
+  ACCOMMODATION
+  TRANSPORTATION
+  FOOD
+  ACTIVITIES
+  SHOPPING
+  OTHERS
+}
+
+model Expense {
+  id          String         @id @default(cuid())
+  groupId     String
+  paidBy      String
+  description String
+  amount      BigInt         // Store as cents to avoid floating point issues
+  currency    String
+  splitType   SplitType
+  category    ExpenseCategory
+  date        DateTime       @default(now())
+  receiptUrl  String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  group      Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidByUser User           @relation("ExpensePayer", fields: [paidBy], references: [id])
+  splits     ExpenseSplit[]
+
+  @@index([groupId])
+  @@index([paidBy])
+  @@index([date])
+}
+
+// Expense splits
+model ExpenseSplit {
+  id        String   @id @default(cuid())
+  expenseId String
+  userId    String
+  amount    BigInt   // Share amount in cents
+  currency  String
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([expenseId, userId])
+  @@index([expenseId])
+  @@index([userId])
+}
+
+// Settlements
+enum SettlementStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+model Settlement {
+  id          String          @id @default(cuid())
+  groupId     String
+  fromUserId  String
+  toUserId    String
+  amount      BigInt          // Amount in cents
+  currency    String
+  status      SettlementStatus @default(PENDING)
+  notes       String?
+  completedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  group     Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromUser  User  @relation("SettlementPayer", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser    User  @relation("SettlementReceiver", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([status])
+}
